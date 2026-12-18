@@ -17,7 +17,7 @@ export async function GET(
     const { id } = await context.params;
     const loaded = await loadFlowExport(ctx.supabase, ctx.accountId, id);
     if (!loaded) return fail('not_found', 'Flow not found', 404);
-    return ok(buildFlowExport(loaded.flow, loaded.nodes, loaded.tagNameById));
+    return ok(buildFlowExport(loaded.flow, loaded.nodes, loaded.tagNameById, loaded.ownerId));
   } catch (err) {
     return toApiErrorResponse(err);
   }

@@ -17,6 +17,7 @@
  * both the dashboard route and the public API.
  */
 
+import { ownerizeNodes } from "@/lib/bundle/owner";
 import type { FlowFallbackPolicy } from "./types";
 import { DEFAULT_FALLBACK_POLICY } from "./types";
 
@@ -262,7 +263,12 @@ export function buildFlowExport(
     position_y?: number;
   }>,
   tagNameById: Map<string, string>,
+  ownerId: string | null = null,
 ) {
+  const exportedNodes = ownerizeNodes(
+    nodes.map((n) => ({ ...n, config: n.config })),
+    ownerId,
+  );
   return {
     wacrm_flow_version: FLOW_EXPORT_VERSION,
     name: flow.name,
@@ -271,7 +277,7 @@ export function buildFlowExport(
     trigger_config: flow.trigger_config,
     fallback_policy: flow.fallback_policy,
     entry_node_id: flow.entry_node_id,
-    nodes: nodes.map((n) => {
+    nodes: exportedNodes.map((n) => {
       let config = n.config;
       if (n.node_type === "set_tag" && typeof config.tag_id === "string") {
         const { tag_id, ...rest } = config as Record<string, unknown> & {

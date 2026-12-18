@@ -10,6 +10,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { flowNodesUseOwner, resolveOwnerInNodes } from "@/lib/bundle/owner";
 import {
   applyTagIds,
   collectTagNames,
@@ -83,6 +84,27 @@ export async function resolveTags(
   return map;
 }
 
+async function prepareNodes(
+  admin: SupabaseClient,
+  accountId: string,
+  authorId: string,
+  flow: PortableFlow,
+  canCreateTags: boolean,
+) {
+  const tagIds = await resolveTags(
+    admin,
+    accountId,
+    authorId,
+    collectTagNames(flow.nodes),
+    canCreateTags,
+  );
+  let nodes = applyTagIds(flow.nodes, tagIds);
+  if (flowNodesUseOwner(nodes)) {
+    nodes = resolveOwnerInNodes(nodes, await resolveAuthorId(admin, accountId, null));
+  }
+  return nodes;
+}
+
 export async function createFlowFromImport(
   admin: SupabaseClient,
   opts: {
@@ -96,14 +118,7 @@ export async function createFlowFromImport(
 ): Promise<{ flow: Record<string, unknown>; issues: ValidationIssue[] }> {
   const { accountId, authorId, flow, canCreateTags } = opts;
 
-  const tagIds = await resolveTags(
-    admin,
-    accountId,
-    authorId,
-    collectTagNames(flow.nodes),
-    canCreateTags,
-  );
-  const nodes = applyTagIds(flow.nodes, tagIds);
+  const nodes = await prepareNodes(admin, accountId, authorId, flow, canCreateTags);
 
   const { data: row, error: flowErr } = await admin
     .from("flows")
@@ -194,11 +209,76 @@ export async function loadFlowExport(
     admin.from("tags").select("id, name").eq("account_id", accountId),
   ]);
   if (!flow) return null;
+  const ownerId = await resolveAuthorId(admin, accountId, null).catch(() => null);
   return {
+    ownerId,
     flow: flow as Parameters<typeof import("./import").buildFlowExport>[0],
     nodes: (nodes ?? []) as Parameters<typeof import("./import").buildFlowExport>[1],
     tagNameById: new Map(
       ((tags ?? []) as Array<{ id: string; name: string }>).map((t) => [t.id, t.name]),
+    ),
+  };
+}
+
+/**
+ * Replace an existing flow's definition in place (same id, same status).
+ * The old nodes are restored if inserting the new ones fails.
+ */
+export async function replaceFlowFromImport(
+  admin: SupabaseClient,
+  opts: { accountId: string; authorId: string; flowId: string; flow: PortableFlow },
+): Promise<{ issues: ValidationIssue[] }> {
+  const { accountId, authorId, flowId, flow } = opts;
+  const nodes = await prepareNodes(admin, accountId, authorId, flow, true);
+
+  const { data: old } = await admin
+    .from("flow_nodes")
+    .select("node_key, node_type, config, position_x, position_y")
+    .eq("flow_id", flowId);
+
+  const { error: updErr } = await admin
+    .from("flows")
+    .update({
+      description: flow.description,
+      trigger_type: flow.trigger_type,
+      trigger_config: flow.trigger_config,
+      entry_node_id: flow.entry_node_id,
+      fallback_policy: flow.fallback_policy,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", flowId)
+    .eq("account_id", accountId);
+  if (updErr) throw new FlowImportError(updErr.message, 500);
+
+  await admin.from("flow_nodes").delete().eq("flow_id", flowId);
+  const { error: insErr } = await admin.from("flow_nodes").insert(
+    nodes.map((n) => ({
+      flow_id: flowId,
+      node_key: n.node_key,
+      node_type: n.node_type,
+      config: n.config,
+      position_x: n.position_x,
+      position_y: n.position_y,
+    })),
+  );
+  if (insErr) {
+    if (old && old.length > 0) {
+      await admin
+        .from("flow_nodes")
+        .insert((old as Array<Record<string, unknown>>).map((n) => ({ ...n, flow_id: flowId })));
+    }
+    throw new FlowImportError(insErr.message, 500);
+  }
+
+  return {
+    issues: validateFlowForActivation(
+      {
+        name: flow.name,
+        trigger_type: flow.trigger_type,
+        trigger_config: flow.trigger_config,
+        entry_node_id: flow.entry_node_id,
+      },
+      nodes,
     ),
   };
 }

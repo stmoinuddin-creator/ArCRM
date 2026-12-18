@@ -5,6 +5,7 @@ import { retrieveKnowledge } from './knowledge'
 import { generateReply } from './generate'
 import { buildSystemPrompt } from './defaults'
 import { buildHandoffSummary } from './handoff'
+import { notifyOwnerOnWhatsApp, type OwnerAlertReason } from '@/lib/alerts/owner-alert'
 import { logAiUsage } from './usage'
 import { latestUserMessage } from './query'
 import { engineSendText } from '@/lib/flows/meta-send'
@@ -18,6 +19,34 @@ interface DispatchArgs {
   /** The account's WhatsApp config owner, used for the outbound send's
    *  audit columns (mirrors how the flow runner passes it through). */
   configOwnerUserId: string
+}
+
+/**
+ * The customer wrote and the AI is NOT going to answer. Unless a human is
+ * already assigned to the thread (they own it), alert the owner on WhatsApp.
+ * Never throws.
+ */
+async function alertUnanswered(
+  db: ReturnType<typeof supabaseAdmin>,
+  args: DispatchArgs,
+  reason: OwnerAlertReason,
+): Promise<void> {
+  try {
+    const { data: conv } = await db
+      .from('conversations')
+      .select('assigned_agent_id')
+      .eq('id', args.conversationId)
+      .maybeSingle()
+    if ((conv as { assigned_agent_id?: string | null } | null)?.assigned_agent_id) return
+    await notifyOwnerOnWhatsApp(db, {
+      accountId: args.accountId,
+      conversationId: args.conversationId,
+      contactId: args.contactId,
+      reason,
+    })
+  } catch (err) {
+    console.error('[ai auto-reply] owner alert failed:', err)
+  }
 }
 
 /**
@@ -48,7 +77,10 @@ export async function dispatchInboundToAiReply(
     const db = supabaseAdmin()
 
     const config = await loadAiConfig(db, accountId)
-    if (!config || !config.autoReplyEnabled) return
+    if (!config || !config.autoReplyEnabled) {
+      await alertUnanswered(db, args, 'ai_off')
+      return
+    }
 
     // Deterministic, user-configured responders win over the LLM — the
     // caller already excludes messages a Flow consumed. Message-level
@@ -74,10 +106,17 @@ export async function dispatchInboundToAiReply(
       .maybeSingle()
     if (convErr || !conv) return
     if (conv.assigned_agent_id) return // a human owns this thread
-    if (conv.ai_autoreply_disabled) return // handed off / turned off here
+    if (conv.ai_autoreply_disabled) {
+      // handed off / turned off here: the customer is still waiting
+      await alertUnanswered(db, args, 'ai_quiet')
+      return
+    }
     // Cheap early-out; the authoritative cap check is the atomic claim
     // below (this read can race a concurrent inbound).
-    if (conv.ai_reply_count >= config.autoReplyMaxPerConversation) return
+    if (conv.ai_reply_count >= config.autoReplyMaxPerConversation) {
+      await alertUnanswered(db, args, 'ai_quiet')
+      return
+    }
 
     const messages = await buildConversationContext(db, conversationId)
     if (messages.length === 0) return
@@ -154,6 +193,12 @@ export async function dispatchInboundToAiReply(
         update.assigned_agent_id = config.handoffAgentId
       }
       await db.from('conversations').update(update).eq('id', conversationId)
+      await notifyOwnerOnWhatsApp(db, {
+        accountId,
+        conversationId,
+        contactId,
+        reason: 'ai_handoff',
+      })
       return
     }
 
@@ -189,5 +234,12 @@ export async function dispatchInboundToAiReply(
     })
   } catch (err) {
     console.error('[ai auto-reply] dispatch failed:', err)
+    // The AI could not answer (bad key, provider limit, timeout…): the
+    // customer is waiting, so tell the owner.
+    try {
+      await alertUnanswered(supabaseAdmin(), args, 'ai_error')
+    } catch {
+      /* alerts never break message handling */
+    }
   }
 }

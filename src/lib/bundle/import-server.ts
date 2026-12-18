@@ -21,17 +21,24 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 
 import { upsertKnowledgeDocs } from '@/lib/ai/knowledge-import-server'
 import { supabaseAdmin } from '@/lib/automations/admin-client'
-import { insertSteps, type BuilderStepInput } from '@/lib/automations/steps-tree'
+import { insertSteps, replaceSteps, type BuilderStepInput } from '@/lib/automations/steps-tree'
 import {
   validateStepsForActivation,
   validateTriggerForActivation,
 } from '@/lib/automations/validate'
 import { supabaseAdmin as flowsAdmin } from '@/lib/flows/admin-client'
-import { createFlowFromImport, FlowImportError, resolveTags } from '@/lib/flows/import-server'
+import {
+  createFlowFromImport,
+  FlowImportError,
+  replaceFlowFromImport,
+  resolveAuthorId,
+  resolveTags,
+} from '@/lib/flows/import-server'
 import type { TemplatePayload } from '@/lib/whatsapp/template-validators'
 
 import type { Bundle, BundleSection, BundleStep } from './schema'
 import { applyStepTagIds, collectStepTagNames } from './tags'
+import { OWNER_TOKEN, resolveOwnerInSteps, stepsUseOwner } from './owner'
 
 export interface BundleCtx {
   supabase: SupabaseClient
@@ -65,19 +72,45 @@ function flattenSteps(steps: BundleStep[]): { step_type: string; step_config: Re
   return out
 }
 
-async function importFlows(ctx: BundleCtx, bundle: Bundle): Promise<SectionResult> {
+async function importFlows(ctx: BundleCtx, bundle: Bundle, replace: boolean): Promise<SectionResult> {
   const res = empty()
   const admin = flowsAdmin()
   const { data: existing } = await admin
     .from('flows')
-    .select('name')
+    .select('id, name')
     .eq('account_id', ctx.accountId)
-  const names = new Set(((existing ?? []) as Array<{ name: string }>).map((f) => f.name.trim().toLowerCase()))
+  const idByName = new Map(
+    ((existing ?? []) as Array<{ id: string; name: string }>).map((f) => [f.name.trim().toLowerCase(), f.id]),
+  )
 
   for (const flow of bundle.flows) {
-    if (names.has(flow.name.trim().toLowerCase())) {
-      res.skipped++
-      res.warnings.push(`Flow "${flow.name}" already exists, skipped (delete it first to re-import).`)
+    const key = flow.name.trim().toLowerCase()
+    const existingId = idByName.get(key)
+    if (existingId) {
+      if (!replace) {
+        res.skipped++
+        res.warnings.push(`Flow "${flow.name}" already exists, skipped (tick "Update existing" to replace it).`)
+        continue
+      }
+      try {
+        const { issues } = await replaceFlowFromImport(admin, {
+          accountId: ctx.accountId,
+          authorId: ctx.userId,
+          flowId: existingId,
+          flow,
+        })
+        res.updated++
+        const errors = issues.filter((i) => i.severity === 'error')
+        if (errors.length > 0) {
+          res.warnings.push(`Flow "${flow.name}" was updated but has ${errors.length} issue(s): ${errors[0].message}`)
+        } else {
+          res.warnings.push(`Flow "${flow.name}" was updated in place (its Active/Draft status is unchanged).`)
+        }
+      } catch (err) {
+        res.warnings.push(
+          `Flow "${flow.name}": ${err instanceof FlowImportError ? err.message : 'could not be updated.'}`,
+        )
+      }
       continue
     }
     try {
@@ -87,7 +120,7 @@ async function importFlows(ctx: BundleCtx, bundle: Bundle): Promise<SectionResul
         flow,
         canCreateTags: true,
       })
-      names.add(flow.name.trim().toLowerCase())
+      idByName.set(key, row.id as string)
       res.created++
       const errors = issues.filter((i) => i.severity === 'error')
       if (flow.activate) {
@@ -108,19 +141,22 @@ async function importFlows(ctx: BundleCtx, bundle: Bundle): Promise<SectionResul
   return res
 }
 
-async function importAutomations(ctx: BundleCtx, bundle: Bundle): Promise<SectionResult> {
+async function importAutomations(ctx: BundleCtx, bundle: Bundle, replace: boolean): Promise<SectionResult> {
   const res = empty()
   const admin = supabaseAdmin()
   const { data: existing } = await admin
     .from('automations')
-    .select('name')
+    .select('id, name')
     .eq('account_id', ctx.accountId)
-  const names = new Set(((existing ?? []) as Array<{ name: string }>).map((a) => a.name.trim().toLowerCase()))
+  const idByName = new Map(
+    ((existing ?? []) as Array<{ id: string; name: string }>).map((a) => [a.name.trim().toLowerCase(), a.id]),
+  )
 
   for (const a of bundle.automations) {
-    if (names.has(a.name.toLowerCase())) {
+    const existingId = idByName.get(a.name.toLowerCase())
+    if (existingId && !replace) {
       res.skipped++
-      res.warnings.push(`Automation "${a.name}" already exists, skipped.`)
+      res.warnings.push(`Automation "${a.name}" already exists, skipped (tick "Update existing" to replace it).`)
       continue
     }
     let steps = a.steps
@@ -132,6 +168,31 @@ async function importAutomations(ctx: BundleCtx, bundle: Bundle): Promise<Sectio
       }
     } catch {
       res.warnings.push(`Automation "${a.name}": its tags could not be prepared.`)
+      continue
+    }
+    if (stepsUseOwner(steps)) {
+      try {
+        steps = resolveOwnerInSteps(steps, await resolveAuthorId(admin, ctx.accountId, null))
+      } catch {
+        res.warnings.push(`Automation "${a.name}": could not find the account owner to assign to.`)
+        continue
+      }
+    }
+    if (existingId) {
+      const { error: updErr } = await admin
+        .from('automations')
+        .update({
+          description: a.description,
+          trigger_type: a.trigger_type,
+          trigger_config: a.trigger_config,
+        })
+        .eq('id', existingId)
+      const stepErr = updErr ? 'update' : await replaceSteps(existingId, steps as unknown as BuilderStepInput[])
+      if (stepErr) res.warnings.push(`Automation "${a.name}": could not be updated.`)
+      else {
+        res.updated++
+        res.warnings.push(`Automation "${a.name}" was updated in place (its on/off state is unchanged).`)
+      }
       continue
     }
     const { data: row, error } = await admin
@@ -160,7 +221,7 @@ async function importAutomations(ctx: BundleCtx, bundle: Bundle): Promise<Sectio
         continue
       }
     }
-    names.add(a.name.toLowerCase())
+    idByName.set(a.name.toLowerCase(), id)
     res.created++
     const issues = [
       ...validateTriggerForActivation(a.trigger_type, a.trigger_config),
@@ -255,6 +316,13 @@ async function importAi(ctx: BundleCtx, bundle: Bundle): Promise<SectionResult> 
     if (ai.config.auto_reply_enabled !== undefined) patch.auto_reply_enabled = ai.config.auto_reply_enabled
     if (ai.config.auto_reply_max_per_conversation !== undefined)
       patch.auto_reply_max_per_conversation = ai.config.auto_reply_max_per_conversation
+    if (ai.config.handoff_agent === OWNER_TOKEN) {
+      try {
+        patch.handoff_agent_id = await resolveAuthorId(supabaseAdmin(), ctx.accountId, null)
+      } catch {
+        res.warnings.push('AI handoff target: could not find the account owner.')
+      }
+    }
     const { data, error } = await ctx.supabase
       .from('ai_configs')
       .update(patch)
@@ -287,14 +355,14 @@ async function importAi(ctx: BundleCtx, bundle: Bundle): Promise<SectionResult> 
 export async function importBundle(
   ctx: BundleCtx,
   bundle: Bundle,
-  opts: { sections: BundleSection[]; submitTemplate: SubmitTemplateFn },
+  opts: { sections: BundleSection[]; submitTemplate: SubmitTemplateFn; replaceExisting?: boolean },
 ): Promise<BundleResult> {
   const want = new Set(opts.sections)
   const out: BundleResult = {}
   // Order matters a little: tags/flows first, templates last (slowest, external).
-  if (want.has('flows') && bundle.flows.length) out.flows = await importFlows(ctx, bundle)
+  if (want.has('flows') && bundle.flows.length) out.flows = await importFlows(ctx, bundle, opts.replaceExisting === true)
   if (want.has('automations') && bundle.automations.length)
-    out.automations = await importAutomations(ctx, bundle)
+    out.automations = await importAutomations(ctx, bundle, opts.replaceExisting === true)
   if (want.has('quick_replies') && bundle.quick_replies.length)
     out.quick_replies = await importQuickReplies(ctx, bundle)
   if (want.has('ai') && bundle.ai) out.ai = await importAi(ctx, bundle)

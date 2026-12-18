@@ -7,6 +7,8 @@ import { loadFlowExport } from '@/lib/flows/import-server'
 import { BUNDLE_VERSION, type BundleSection } from './schema'
 import type { BundleCtx } from './import-server'
 import { stepsWithTagNames } from './tags'
+import { ownerizeSteps, OWNER_TOKEN } from './owner'
+import { resolveAuthorId } from '@/lib/flows/import-server'
 
 function stripStep(s: BuilderStepNode): Record<string, unknown> {
   const out: Record<string, unknown> = { step_type: s.step_type, step_config: s.step_config }
@@ -23,6 +25,7 @@ function stripStep(s: BuilderStepNode): Record<string, unknown> {
  */
 export async function exportBundle(ctx: BundleCtx, sections: BundleSection[]) {
   const want = new Set(sections)
+  const ownerId = await resolveAuthorId(flowsAdmin(), ctx.accountId, null).catch(() => null)
   const out: Record<string, unknown> = {
     wacrm_bundle_version: BUNDLE_VERSION,
     exported_at: new Date().toISOString(),
@@ -38,7 +41,7 @@ export async function exportBundle(ctx: BundleCtx, sections: BundleSection[]) {
     const flows: unknown[] = []
     for (const r of (rows ?? []) as Array<{ id: string }>) {
       const loaded = await loadFlowExport(admin, ctx.accountId, r.id)
-      if (loaded) flows.push(buildFlowExport(loaded.flow, loaded.nodes, loaded.tagNameById))
+      if (loaded) flows.push(buildFlowExport(loaded.flow, loaded.nodes, loaded.tagNameById, loaded.ownerId))
     }
     out.flows = flows
   }
@@ -70,7 +73,7 @@ export async function exportBundle(ctx: BundleCtx, sections: BundleSection[]) {
         description: a.description,
         trigger_type: a.trigger_type,
         trigger_config: a.trigger_config,
-        steps: stepsWithTagNames(steps.map(stripStep), tagNameById),
+        steps: ownerizeSteps(stepsWithTagNames(steps.map(stripStep), tagNameById), ownerId),
       })
     }
     out.automations = automations
@@ -101,7 +104,9 @@ export async function exportBundle(ctx: BundleCtx, sections: BundleSection[]) {
   if (want.has('ai')) {
     const { data: cfg } = await ctx.supabase
       .from('ai_configs')
-      .select('system_prompt, is_active, auto_reply_enabled, auto_reply_max_per_conversation')
+      .select(
+        'system_prompt, is_active, auto_reply_enabled, auto_reply_max_per_conversation, handoff_agent_id',
+      )
       .eq('account_id', ctx.accountId)
       .maybeSingle()
     const { data: docs } = await ctx.supabase
@@ -109,7 +114,15 @@ export async function exportBundle(ctx: BundleCtx, sections: BundleSection[]) {
       .select('title, content')
       .eq('account_id', ctx.accountId)
       .order('created_at', { ascending: true })
-    out.ai = { config: cfg ?? null, knowledge: docs ?? [] }
+    let config: Record<string, unknown> | null = null
+    if (cfg) {
+      const { handoff_agent_id, ...rest } = cfg as Record<string, unknown> & {
+        handoff_agent_id?: string | null
+      }
+      config = { ...rest }
+      if (handoff_agent_id && handoff_agent_id === ownerId) config.handoff_agent = OWNER_TOKEN
+    }
+    out.ai = { config, knowledge: docs ?? [] }
   }
   return out
 }

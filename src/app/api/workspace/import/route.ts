@@ -8,9 +8,11 @@ import { POST as submitTemplateRoute } from '@/app/api/whatsapp/templates/submit
 /**
  * POST /api/workspace/import  (admin+)
  *
- * Body: `{ "bundle": { ... }, "sections": ["flows", ...], "dry_run": false }`
+ * Body: `{ "bundle": { ... }, "sections": ["flows", ...], "dry_run": false, "replace_existing": false }`
  * (or the bundle itself). `sections` defaults to everything in the
- * bundle. `dry_run` only validates and returns the summary.
+ * bundle. `dry_run` only validates and returns the summary. With
+ * `replace_existing`, flows and automations that share a name with an
+ * existing one are updated in place instead of skipped.
  *
  * Message templates go through the existing submit route (same
  * validation, same Meta submission, same local upsert) so nothing about
@@ -57,7 +59,7 @@ export async function POST(request: Request) {
     const results = await importBundle(
       { supabase: ctx.supabase, accountId: ctx.accountId, userId: ctx.userId },
       parsed.bundle,
-      { sections, submitTemplate },
+      { sections, submitTemplate, replaceExisting: looksWrapped === true && body?.replace_existing === true },
     )
     return NextResponse.json({ success: true, summary, results })
   } catch (err) {

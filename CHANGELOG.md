@@ -26,6 +26,13 @@ and polish.
   downloads flows, automations, quick replies, message templates and the AI agent (instructions
   + knowledge base) as one JSON file (`POST /api/workspace/import`, `GET /api/workspace/export`).
   Secrets are never included; imports are idempotent and create drafts unless told to activate.
+- Bundle import can **update flows and automations in place** (same name) and understands the
+  portable `"owner"` token (flow handoff `assign_to`, automation assign step, AI `handoff_agent`),
+  so a handoff assigns the chat to the account owner and raises the in-app alert.
+- **Groq and Google Gemini** work through the existing "OpenAI" provider (host picked from the key
+  prefix `gsk_` / `AIza`); no migration.
+- **Owner WhatsApp alerts** (contacts tagged `owner_alert`, or `OWNER_ALERT_PHONES`) for flow/AI handoffs and unanswered customers. See
+  `docs/alerts-and-ai-providers.md`.
 - Examples: `docs/examples/online-onward-tickets.*.json`.
 
 ## [0.8.1] — 2026-07-10

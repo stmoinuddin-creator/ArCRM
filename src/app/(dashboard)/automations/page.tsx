@@ -169,7 +169,7 @@ export default function AutomationsPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <SectionBundleActions section="automations" label="automations" />
+          <SectionBundleActions section="automations" label="automations" replaceExisting />
           <GatedButton
             canAct={canCreate}
             gateReason="create automations"

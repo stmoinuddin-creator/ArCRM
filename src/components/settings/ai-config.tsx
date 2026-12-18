@@ -40,12 +40,12 @@ const MASKED_KEY = '••••••••••••••••';
 const HANDOFF_QUEUE = '__queue__';
 
 const PROVIDER_LABEL: Record<AiProvider, string> = {
-  openai: 'OpenAI',
+  openai: 'OpenAI / Groq / Gemini (auto-detected from key)',
   anthropic: 'Anthropic (Claude)',
 };
 
 const KEY_PLACEHOLDER: Record<AiProvider, string> = {
-  openai: 'sk-...',
+  openai: 'sk-... / gsk_... (Groq) / AIza... (Gemini)',
   anthropic: 'sk-ant-...',
 };
 

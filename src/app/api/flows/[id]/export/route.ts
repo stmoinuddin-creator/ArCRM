@@ -26,7 +26,7 @@ export async function GET(
   const loaded = await loadFlowExport(supabaseAdmin(), ctx.accountId, id)
   if (!loaded) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
-  const doc = buildFlowExport(loaded.flow, loaded.nodes, loaded.tagNameById)
+  const doc = buildFlowExport(loaded.flow, loaded.nodes, loaded.tagNameById, loaded.ownerId)
   const filename =
     (doc.name || 'flow').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') ||
     'flow'

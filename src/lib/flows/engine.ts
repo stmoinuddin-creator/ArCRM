@@ -32,6 +32,7 @@
  *     INSERT raises 23505 and the runner catches & exits.
  */
 
+import { notifyOwnerOnWhatsApp } from "@/lib/alerts/owner-alert";
 import { supabaseAdmin } from "./admin-client";
 import {
   engineSendInteractiveButtons,
@@ -454,6 +455,15 @@ async function executeHandoff(
     assigned_to: cfg.assign_to ?? null,
   });
   await endRun(db, run.id, "handed_off", "handoff_node");
+  // Tell the owner on WhatsApp that a customer is waiting for the team.
+  if (run.conversation_id) {
+    await notifyOwnerOnWhatsApp(db, {
+      accountId: run.account_id,
+      conversationId: run.conversation_id,
+      contactId: run.contact_id,
+      reason: "flow_handoff",
+    });
+  }
 }
 
 /**
@@ -1047,6 +1057,14 @@ async function handleReplyForActiveRun(
       reason: "fallback_exhausted",
     });
     await endRun(db, run.id, "handed_off", "fallback_exhausted");
+    if (run.conversation_id) {
+      await notifyOwnerOnWhatsApp(db, {
+        accountId: run.account_id,
+        conversationId: run.conversation_id,
+        contactId: run.contact_id,
+        reason: "flow_handoff",
+      });
+    }
     return { consumed: true, flow_run_id: run.id, outcome: "handed_off" };
   }
   // action.type === 'end'

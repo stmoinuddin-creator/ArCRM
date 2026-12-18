@@ -78,6 +78,8 @@ export interface BundleAiConfig {
   is_active?: boolean
   auto_reply_enabled?: boolean
   auto_reply_max_per_conversation?: number
+  /** Who receives handed-off chats (and the in-app alert). Only "owner" is portable. */
+  handoff_agent?: 'owner'
 }
 
 export interface Bundle {
@@ -310,6 +312,11 @@ export function parseBundle(input: unknown): BundleParse {
             if (typeof c.auto_reply_enabled !== 'boolean')
               errors.push('ai.config.auto_reply_enabled must be true or false.')
             else config.auto_reply_enabled = c.auto_reply_enabled
+          }
+          if (c.handoff_agent !== undefined) {
+            if (c.handoff_agent !== 'owner')
+              errors.push('ai.config.handoff_agent must be "owner" (or left out).')
+            else config.handoff_agent = 'owner'
           }
           if (c.auto_reply_max_per_conversation !== undefined) {
             const n = Number(c.auto_reply_max_per_conversation)

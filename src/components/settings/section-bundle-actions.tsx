@@ -26,12 +26,15 @@ export function SectionBundleActions({
   section,
   label,
   onDone,
+  replaceExisting = false,
 }: {
   section: BundleSectionId;
   /** Plural noun for tooltips, e.g. "automations". */
   label: string;
   /** Called after a successful import; defaults to a page reload. */
   onDone?: () => void;
+  /** Update same-name flows/automations in place instead of skipping them. */
+  replaceExisting?: boolean;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -51,7 +54,7 @@ export function SectionBundleActions({
       const res = await fetch('/api/workspace/import', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bundle, sections: [section] }),
+        body: JSON.stringify({ bundle, sections: [section], replace_existing: replaceExisting }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {

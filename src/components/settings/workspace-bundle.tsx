@@ -39,6 +39,7 @@ export function WorkspaceBundle() {
   const [summary, setSummary] = useState<Record<Section, number> | null>(null);
   const [picked, setPicked] = useState<Set<Section>>(new Set());
   const [busy, setBusy] = useState(false);
+  const [replace, setReplace] = useState(true);
   const [results, setResults] = useState<Partial<Record<Section, SectionResult>> | null>(null);
 
   const reset = () => {
@@ -91,7 +92,7 @@ export function WorkspaceBundle() {
       const res = await fetch('/api/workspace/import', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bundle, sections: [...picked] }),
+        body: JSON.stringify({ bundle, sections: [...picked], replace_existing: replace }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -168,6 +169,22 @@ export function WorkspaceBundle() {
                   </li>
                 ))}
               </ul>
+              <label className="flex items-start gap-3 rounded-md border border-border p-3 text-sm">
+                <input
+                  type="checkbox"
+                  className="mt-1"
+                  checked={replace}
+                  onChange={(e) => setReplace(e.target.checked)}
+                />
+                <span>
+                  <span className="font-medium">Update existing flows and automations</span>
+                  <span className="block text-muted-foreground">
+                    If a flow or automation with the same name already exists, replace its content in place (its
+                    Active/Draft or on/off state is kept). Message templates are never replaced: Meta does not allow it,
+                    so change a template&apos;s name in the file to create a new one.
+                  </span>
+                </span>
+              </label>
               <div className="flex gap-2">
                 <Button onClick={runImport} disabled={busy || picked.size === 0}>
                   {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
