@@ -299,7 +299,12 @@ async function importTemplates(
     }
     const r = await submit(t)
     if (r.ok) res.created++
-    else res.warnings.push(`Template "${t.name}": ${r.error ?? 'could not be submitted.'}`)
+    else if (r.error && /already (exists?|.*content for this template)/i.test(r.error)) {
+      res.skipped++
+      res.warnings.push(
+        `Template "${t.name}" already exists on Meta, skipped (open Settings → Templates → Sync from Meta to see its status).`,
+      )
+    } else res.warnings.push(`Template "${t.name}": ${r.error ?? 'could not be submitted.'}`)
   }
   return res
 }

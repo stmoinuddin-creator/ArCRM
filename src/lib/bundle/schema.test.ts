@@ -120,7 +120,7 @@ describe('shipped example: Online Onward Tickets bundle', () => {
     expect(s.flows).toBe(1)
     expect(s.automations).toBe(0)
     expect(s.quick_replies).toBeGreaterThanOrEqual(15)
-    expect(s.templates).toBe(11)
+    expect(s.templates).toBe(10)
     expect(s.ai).toBeGreaterThanOrEqual(10)
   })
 

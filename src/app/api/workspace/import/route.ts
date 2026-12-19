@@ -4,6 +4,7 @@ import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit
 import { BUNDLE_SECTIONS, parseBundle, summarizeBundle, type BundleSection } from '@/lib/bundle/schema'
 import { importBundle, type SubmitTemplateFn } from '@/lib/bundle/import-server'
 import { POST as submitTemplateRoute } from '@/app/api/whatsapp/templates/submit/route'
+import { POST as syncTemplatesRoute } from '@/app/api/whatsapp/templates/sync/route'
 
 /**
  * POST /api/workspace/import  (admin+)
@@ -54,6 +55,17 @@ export async function POST(request: Request) {
       if (res.ok) return { ok: true }
       const j = (await res.json().catch(() => ({}))) as { error?: string }
       return { ok: false, error: j.error }
+    }
+
+    // Pull the real template list (and statuses) from Meta first, so templates
+    // that already exist there are recognised and skipped instead of failing
+    // with "already exists", and so the statuses shown are current.
+    if (sections.includes('templates') && parsed.bundle.templates.length > 0) {
+      try {
+        await syncTemplatesRoute()
+      } catch {
+        /* best effort: import still works without it */
+      }
     }
 
     const results = await importBundle(

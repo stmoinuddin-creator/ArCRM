@@ -33,6 +33,8 @@ and polish.
   prefix `gsk_` / `AIza`); no migration.
 - **Owner WhatsApp alerts** (contacts tagged `owner_alert`, or `OWNER_ALERT_PHONES`) for flow/AI handoffs and unanswered customers. See
   `docs/alerts-and-ai-providers.md`.
+- AI handoffs and AI provider failures now always send the customer a short reply (and alert the owner);
+  bundle import syncs templates from Meta first and treats "already exists" as skipped.
 - Examples: `docs/examples/online-onward-tickets.*.json`.
 
 ## [0.8.1] — 2026-07-10

@@ -24,7 +24,7 @@ Two ways to say who gets the alert (use either, or both):
    and give that contact the tag **`owner_alert`**. Everyone carrying the tag is alerted. Remove the tag to stop.
 2. **Environment variable:** `OWNER_ALERT_PHONES` (comma-separated, country code, e.g. `919560186579`).
 
-The template `oot_agent_alert_owner_v3` is tried automatically; to use another, set `OWNER_ALERT_TEMPLATE` (approved template, body `{{1}}` customer name, `{{2}}` customer phone)
+The template `oot_agent_alert_owner_v2` is tried automatically; to use another, set `OWNER_ALERT_TEMPLATE` (approved template, body `{{1}}` customer name, `{{2}}` customer phone)
 for when WhatsApp refuses free text because the owner has not written to the business number in the last 24 h.
 
 An alert is sent (at most one per conversation every 10 minutes) when:
@@ -35,3 +35,16 @@ An alert is sent (at most one per conversation every 10 minutes) when:
   limit, timeout), or the AI has gone quiet after a handoff / reply cap — unless a human is assigned.
 
 The owner's own number never triggers an alert. Alerts never block message handling.
+
+## What the customer always gets
+
+- **AI hands off** (could not answer / customer asked for a human): the customer receives the model's own short
+  line, or a default reassurance, before the chat is paused for the team. Without this the customer would get nothing.
+- **AI provider fails** (bad key, rate limit, timeout): the customer receives "our team has been notified", the bot is
+  paused on that chat, and the owner is alerted.
+- A paused chat shows **"AI assistant is paused here"** with a **Resume AI** button in the Inbox.
+
+## Templates and "already exists"
+
+Bundle import first syncs the template list from Meta, then skips templates that already exist there (showing their real
+status). Templates can never be overwritten: to change one, give it a new name in the file.

@@ -14,7 +14,7 @@
  *
  * Meta only allows free-form text to a number that wrote to the business in
  * the last 24 hours. If the text is refused, an approved template named in
- * OWNER_ALERT_TEMPLATE (default `oot_agent_alert_owner_v3`; body variables:
+ * OWNER_ALERT_TEMPLATE (default `oot_agent_alert_owner_v2`; body variables:
  * {{1}} customer, {{2}} phone) is sent instead. A per-conversation cool-down stops a waiting customer from
  * flooding the owner. Never throws: alerts must not break message handling.
  */
@@ -41,7 +41,7 @@ const REASON_TEXT: Record<OwnerAlertReason, string> = {
 
 export const OWNER_ALERT_TAG = 'owner_alert'
 /** Template tried when WhatsApp refuses free text (owner outside the 24 h window). */
-export const DEFAULT_ALERT_TEMPLATE = 'oot_agent_alert_owner_v3'
+export const DEFAULT_ALERT_TEMPLATE = 'oot_agent_alert_owner_v2'
 
 export const ALERT_COOLDOWN_MS = 10 * 60 * 1000
 const lastAlertAt = new Map<string, number>()

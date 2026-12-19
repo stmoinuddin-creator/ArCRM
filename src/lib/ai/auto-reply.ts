@@ -10,6 +10,7 @@ import { logAiUsage } from './usage'
 import { latestUserMessage } from './query'
 import { engineSendText } from '@/lib/flows/meta-send'
 import { checkRateLimit, RATE_LIMITS } from '@/lib/rate-limit'
+import { AiError } from './types'
 
 interface DispatchArgs {
   /** Tenancy key — drives config, contact, and whatsapp_config lookups. */
@@ -20,6 +21,18 @@ interface DispatchArgs {
    *  audit columns (mirrors how the flow runner passes it through). */
   configOwnerUserId: string
 }
+
+/**
+ * Sent when the AI hands the chat to the team without writing anything itself
+ * (the system prompt tells models to answer a handoff with the bare marker).
+ * Without it the customer would get no reply at all.
+ */
+export const DEFAULT_HANDOFF_REPLY =
+  "Sure 🙏 I've passed your request to our team. Someone will message you here shortly. (Aapki request hamari team ko bhej di gayi hai, jaldi hi yahin reply milega.)"
+
+/** Sent when the AI provider failed (bad key, rate limit, timeout) so the customer is not left hanging. */
+export const DEFAULT_ERROR_REPLY =
+  "Thanks for your message 🙏 Our team has been notified and will reply here shortly. (Aapka message hamari team ko mil gaya hai, jaldi hi reply milega.)"
 
 /**
  * The customer wrote and the AI is NOT going to answer. Unless a human is
@@ -193,6 +206,20 @@ export async function dispatchInboundToAiReply(
         update.assigned_agent_id = config.handoffAgentId
       }
       await db.from('conversations').update(update).eq('id', conversationId)
+      // Always tell the customer something: whatever partial reply the model
+      // wrote before the marker, otherwise the default reassurance.
+      try {
+        await engineSendText({
+          accountId,
+          userId: configOwnerUserId,
+          conversationId,
+          contactId,
+          text: text || DEFAULT_HANDOFF_REPLY,
+          aiGenerated: true,
+        })
+      } catch (err) {
+        console.error('[ai auto-reply] handoff reassurance failed:', err)
+      }
       await notifyOwnerOnWhatsApp(db, {
         accountId,
         conversationId,
@@ -237,7 +264,34 @@ export async function dispatchInboundToAiReply(
     // The AI could not answer (bad key, provider limit, timeout…): the
     // customer is waiting, so tell the owner.
     try {
-      await alertUnanswered(supabaseAdmin(), args, 'ai_error')
+      const adminDb = supabaseAdmin()
+      if (err instanceof AiError) {
+        // Connect the customer to the team: pause the bot on this thread,
+        // leave a note, and tell the customer someone will reply.
+        const { data: conv } = await adminDb
+          .from('conversations')
+          .select('assigned_agent_id')
+          .eq('id', args.conversationId)
+          .maybeSingle()
+        if (!(conv as { assigned_agent_id?: string | null } | null)?.assigned_agent_id) {
+          await adminDb
+            .from('conversations')
+            .update({
+              ai_autoreply_disabled: true,
+              ai_handoff_summary: `AI agent could not reply (${err.message}). Check the AI key and limits in AI Agents.`,
+            })
+            .eq('id', args.conversationId)
+          await engineSendText({
+            accountId: args.accountId,
+            userId: args.configOwnerUserId,
+            conversationId: args.conversationId,
+            contactId: args.contactId,
+            text: DEFAULT_ERROR_REPLY,
+            aiGenerated: true,
+          })
+        }
+      }
+      await alertUnanswered(adminDb, args, 'ai_error')
     } catch {
       /* alerts never break message handling */
     }
